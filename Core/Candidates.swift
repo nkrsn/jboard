@@ -59,12 +59,12 @@ public struct CandidateService {
         return lexicons.contains { $0.matches(for: query).contains { normalizedWord($0.word) == query && $0.editCost == 0 } }
     }
     public func allowsSuggestion(_ word: String) -> Bool { exclusions?.contains(word) != true }
-    public func nextWordCandidates(after context: String) -> [String] {
+    public func nextWordCandidates(after context: String, limit: Int = 3) -> [String] {
         var seen = Set<String>()
-        return Array(((learnedPairs?.suggestions(after: context) ?? []) +
+        return Array(((learnedPairs?.suggestions(after: context, limit: limit) ?? []) +
             (nextWords?.suggestions(after: context) ?? [])).filter {
                 exclusions?.contains($0) != true && seen.insert(normalizedWord($0)).inserted
-            }.prefix(3))
+            }.prefix(limit))
     }
     /// Only real prefix completions influence touches; typo corrections never do.
     /// No touch coordinates or typing offsets are recorded.
@@ -215,11 +215,11 @@ public final class LearnedWordPairs {
         }
         if changed, let data = try? JSONEncoder().encode(entries) { defaults.set(data, forKey: key) }
     }
-    public func suggestions(after context: String) -> [String] {
+    public func suggestions(after context: String, limit: Int = 3) -> [String] {
         guard let previous = WordPairPredictor.precedingWord(in: context) else { return [] }
         return entries.filter { $0.previous == previous }.sorted {
             $0.count == $1.count ? $0.sequence > $1.sequence : $0.count > $1.count
-        }.prefix(3).map { $0.word == "i" ? "I" : $0.word }
+        }.prefix(limit).map { $0.word == "i" ? "I" : $0.word }
     }
     public func remove(_ word: String) {
         let normalized = normalizedWord(word)

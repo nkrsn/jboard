@@ -41,6 +41,7 @@ final class KeyboardViewController: UIInputViewController {
         keyboard.globeButton.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
         applyBackspaceSettings()
         keyboard.keyPreviewsEnabled = settings.keyPreviewsEnabled
+        keyboard.hapticFeedbackEnabled = settings.hapticFeedbackEnabled
         keyboard.prepareBackspace = { [weak self] in
             guard let self, let context = self.deletionContext else { return { false } }
             return { [weak self] in self?.deletionContext == context }
@@ -78,7 +79,10 @@ final class KeyboardViewController: UIInputViewController {
             self.controller.resetTouchCalibrationSession()
         }
         keyboard.onSwipe = { [weak self] samples, keys in self?.decodeSwipe(samples, keys: keys) }
-        swipeQueue.async { [weak self] in self?.swipeDecoder = LocalSwipeDecoder(words: BundledLexicon().swipeWords) }
+        swipeQueue.async { [weak self] in
+            _ = WordPairPredictor.bundled
+            self?.swipeDecoder = LocalSwipeDecoder(words: BundledLexicon().swipeWords)
+        }
         keyboard.onLetter = { [weak self] text, touch in
             self?.swipeGeneration += 1; self?.controller.type(text, touch: touch); self?.render()
         }
@@ -114,7 +118,11 @@ final class KeyboardViewController: UIInputViewController {
         let height: CGFloat = (compact ? 214 : 244) + view.safeAreaInsets.bottom
         if heightConstraint?.constant != height { heightConstraint?.constant = height }
     }
-    override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); refresh() }
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        keyboard.prepareHaptics()
+        refresh()
+    }
     override func viewWillDisappear(_ animated: Bool) {
         swipeGeneration += 1; keyboard.cancelCursorPad(); keyboard.cancelSwipe(); controller?.clearSwipeReplacement()
         keyboard.cancelPendingBackspace()
@@ -140,8 +148,7 @@ final class KeyboardViewController: UIInputViewController {
         let generation = swipeGeneration
         let personal = dictionary.words
         let preferred = CandidateService(lexicons: [], nextWords: .bundled, learnedPairs: learnedPairs)
-            .nextWordCandidates(after: (context.before ?? "") + (controller.needsSwipeSeparator ? " " : ""))
-        keyboard.showSwipeStatus("Reading swipe…")
+            .nextWordCandidates(after: (context.before ?? "") + (controller.needsSwipeSeparator ? " " : ""), limit: 10)
         swipeQueue.async { [weak self] in
             guard let self else { return }
             let words = self.swipeDecoder?.decode(samples: samples, keys: keys, preferred: preferred, personal: personal) ?? []
@@ -149,7 +156,7 @@ final class KeyboardViewController: UIInputViewController {
                 guard let self, self.swipeGeneration == generation, self.deletionContext == context,
                       self.settings.swipeEnabled else { return }
                 if self.controller.insertSwipe(words) { self.render() }
-                else { self.keyboard.showSwipeStatus("No match — try again") }
+                else { self.keyboard.showSwipeStatus("No match") }
             }
         }
     }
@@ -185,7 +192,6 @@ final class KeyboardViewController: UIInputViewController {
     }
     private func render() {
         guard let controller else { return }
-        keyboard.setNeedsLayout()
         keyboard.nextLetterWeights = controller.nextLetterWeights
         let saveable = controller.canSaveCurrentWord ? controller.currentWord : nil
         keyboard.render(shift: controller.shift, candidates: controller.candidates, needsGlobe: needsInputModeSwitchKey, saveableWord: saveable)
@@ -327,12 +333,20 @@ final class KeyboardViewController: UIInputViewController {
         doubleSpaceToggle.addAction(UIAction { [weak self, weak doubleSpaceToggle] _ in
             self?.settings.doubleSpacePeriodEnabled = doubleSpaceToggle?.isOn ?? true
         }, for: .valueChanged)
+        let hapticToggle = UISwitch(); hapticToggle.isOn = settings.hapticFeedbackEnabled
+        let hapticLabel = UILabel(); hapticLabel.text = "Haptic feedback"
+        let hapticRow = UIStackView(arrangedSubviews: [hapticLabel, hapticToggle]); hapticRow.spacing = 10
+        hapticToggle.addAction(UIAction { [weak self, weak hapticToggle] _ in
+            guard let self else { return }
+            self.settings.hapticFeedbackEnabled = hapticToggle?.isOn ?? true
+            self.keyboard.hapticFeedbackEnabled = self.settings.hapticFeedbackEnabled
+        }, for: .valueChanged)
         let dictionaryStatus = UILabel()
         dictionaryStatus.text = lexicon.isFallback ? "Dictionary unavailable — using fallback words" : "English dictionary: \(lexicon.count.formatted()) words · offline"
         dictionaryStatus.font = .systemFont(ofSize: 12)
         dictionaryStatus.textColor = .secondaryLabel
         dictionaryStatus.numberOfLines = 0
-        let stack = UIStackView(arrangedSubviews: [guardRow, delayRow, autoCapRow, doubleSpaceRow, swipeRow, cursorRow, previewsRow, targetsRow, calibrationRow, resetCalibration, option, learningRow, clearLearning, restoreSuggestions, dictionaryStatus, save, manage, clear])
+        let stack = UIStackView(arrangedSubviews: [guardRow, delayRow, hapticRow, autoCapRow, doubleSpaceRow, swipeRow, cursorRow, previewsRow, targetsRow, calibrationRow, resetCalibration, option, learningRow, clearLearning, restoreSuggestions, dictionaryStatus, save, manage, clear])
         stack.axis = .vertical; stack.spacing = 12; stack.translatesAutoresizingMaskIntoConstraints = false
         panel.addSubview(header); panel.addSubview(scroll); scroll.addSubview(stack)
         NSLayoutConstraint.activate([

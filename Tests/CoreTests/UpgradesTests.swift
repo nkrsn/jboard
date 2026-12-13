@@ -138,4 +138,35 @@ final class UpgradesTests: XCTestCase {
         XCTAssertFalse(PersonalSeed.apply(seed, dictionary: dictionary, learnedPairs: learned, exclusions: exclusions, defaults: defaults))
         XCTAssertFalse(dictionary.contains("Newbigin"))
     }
+
+    func testSloppySwipeReturnsMultipleCandidatesAndHapticSettingPersists() {
+        XCTAssertTrue(settings.hapticFeedbackEnabled)
+        settings.hapticFeedbackEnabled = false
+        XCTAssertFalse(KeyboardSettings(defaults: defaults).hapticFeedbackEnabled)
+
+        let rows = ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
+        var keys: [SwipeKey] = []
+        var centers: [Character: (Double, Double)] = [:]
+        for (r, row) in rows.enumerated() {
+            let inset = r == 1 ? 0.5 : (r == 2 ? 1.5 : 0.0)
+            for (c, ch) in row.enumerated() {
+                let x = inset + Double(c), y = Double(r) * 1.2
+                keys.append(SwipeKey(letter: String(ch), x: x, y: y))
+                centers[ch] = (x, y)
+            }
+        }
+        // Sloppy swipe for "water" with noticeably offset start/middle/end
+        let raw = [
+            (centers["w"]!.0 - 0.55, centers["w"]!.1 + 0.45),
+            (centers["a"]!.0 + 0.45, centers["a"]!.1 - 0.3),
+            (centers["t"]!.0 - 0.35, centers["t"]!.1 + 0.5),
+            (centers["e"]!.0 + 0.3, centers["e"]!.1 + 0.4),
+            (centers["r"]!.0 + 0.5, centers["r"]!.1 - 0.35)
+        ]
+        let samples = raw.enumerated().map { SwipeSample(x: $0.element.0, y: $0.element.1, time: Double($0.offset) * 0.08) }
+        let decoder = LocalSwipeDecoder(words: BundledLexicon().swipeWords)
+        let results = decoder.decode(samples: samples, keys: keys)
+        XCTAssertEqual(results.count, 3)
+        XCTAssertTrue(results.contains("water"), "Expected sloppy swipe to include 'water', got \(results)")
+    }
 }

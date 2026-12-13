@@ -230,12 +230,16 @@ final class KeyboardView: UIView, UIGestureRecognizerDelegate {
     private func moveCursorPad(to point: CGPoint) {
         let movement = cursorMotion.consume(dx: point.x - lastCursorPoint.x, dy: point.y - lastCursorPoint.y)
         lastCursorPoint = point
-        if movement.characters != 0 || movement.lines != 0 { onCursorMove?(movement.characters, movement.lines) }
+        if movement.characters != 0 || movement.lines != 0 {
+            fireSelectionHaptic()
+            onCursorMove?(movement.characters, movement.lines)
+        }
     }
     @objc private func handleCursorPad(_ gesture: CursorPadGesture) {
         switch gesture.state {
         case .began:
             cursorPadActive = true; cursorMotion.reset(); lastCursorPoint = gesture.origin
+            fireSelectionHaptic()
             cancelSwipe(); cancelPendingBackspace(); dismissKeyPreview()
             rows.alpha = 0.2
             cursorOverlay.frame = rows.convert(rows.bounds, to: self)
@@ -280,12 +284,14 @@ final class KeyboardView: UIView, UIGestureRecognizerDelegate {
         case .ended:
             swipeTrail.path = nil
             guard let last = gesture.samples.last else { return }
-            guard (hitTest(CGPoint(x: last.x, y: last.y), with: nil) as? KeyButton)?.letter != nil else { return }
             let width = max(1, letterKeys.first?.0.bounds.width ?? 35)
             let keys = letterKeys.map { button, letter -> SwipeKey in
                 let center = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: self)
                 return SwipeKey(letter: letter, x: center.x / width, y: center.y / width)
             }
+            let endX = last.x / width, endY = last.y / width
+            let nearest = keys.map { hypot($0.x - endX, $0.y - endY) }.min() ?? .infinity
+            guard nearest <= 1.85 else { return }
             let samples = gesture.samples.map { SwipeSample(x: $0.x / width, y: $0.y / width, time: $0.time) }
             onSwipe?(samples, keys)
         case .cancelled, .failed: swipeTrail.path = nil
@@ -301,10 +307,12 @@ final class KeyboardView: UIView, UIGestureRecognizerDelegate {
         swipeTrail.path = path.cgPath
     }
     func showSwipeStatus(_ message: String) {
-        candidateRow.arrangedSubviews.forEach { candidateRow.removeArrangedSubview($0); $0.removeFromSuperview() }
-        let label = UILabel(); label.text = message; label.textAlignment = .center
-        label.font = .systemFont(ofSize: 13); label.textColor = .secondaryLabel
-        candidateRow.addArrangedSubview(label)
+        showingStatus = true
+        UIView.performWithoutAnimation {
+            for button in candidateButtons { button.isHidden = true }
+            statusLabel.text = message
+            statusLabel.isHidden = false
+        }
     }
     var onLetter: ((String, LetterTouch?) -> Void)?
     var prepareBackspace: (() -> (() -> Bool))?
@@ -319,14 +327,42 @@ final class KeyboardView: UIView, UIGestureRecognizerDelegate {
     var onSaveCandidate: ((String) -> Void)?
     var onCandidate: ((String) -> Void)?
     var onShiftLock: (() -> Void)?
-    let globeButton = UIButton(type: .system)
+    let globeButton = UIButton(type: .custom)
     private let candidateRow = UIStackView()
+    private let statusLabel = UILabel()
+    private var candidateButtons: [UIButton] = []
+    private var lastRenderedCandidates: [String] = []
+    private var lastRenderedSaveable: String?
+    private var lastRenderedShift: ShiftState?
+    private var showingStatus = false
+    private let keyHaptic = UIImpactFeedbackGenerator(style: .light)
+    private let selectionHaptic = UISelectionFeedbackGenerator()
+    var hapticFeedbackEnabled = true { didSet { if hapticFeedbackEnabled { prepareHaptics() } } }
+    func prepareHaptics() {
+        guard hapticFeedbackEnabled else { return }
+        keyHaptic.prepare()
+        selectionHaptic.prepare()
+    }
+    private func fireKeyHaptic() {
+        guard hapticFeedbackEnabled else { return }
+        keyHaptic.impactOccurred(intensity: 0.45)
+        keyHaptic.prepare()
+    }
+    private func fireSelectionHaptic() {
+        guard hapticFeedbackEnabled else { return }
+        selectionHaptic.selectionChanged()
+        selectionHaptic.prepare()
+    }
     private let rows = UIStackView()
     private var letterKeys: [(UIButton, String)] = []
     private var shiftButton: UIButton?
     private var symbols = false
+    private var needsTouchBoundsRefresh = false
     var nextLetterWeights: [String: Double] = [:] { didSet {
-        if nextLetterWeights != oldValue { setNeedsLayout() }
+        if nextLetterWeights != oldValue {
+            needsTouchBoundsRefresh = true
+            setNeedsLayout()
+        }
     } }
     private let keyPreview = UILabel()
     private weak var previewKey: UIButton?
@@ -383,12 +419,15 @@ final class KeyboardView: UIView, UIGestureRecognizerDelegate {
             : "Deletes one character; hold to repeat."
     }
     private func makeBackspace() -> UIButton {
-        let button = BackspaceButton(type: .system)
+        let button = BackspaceButton(type: .custom)
         button.expandsTouchArea = false
         button.setTitle("⌫", for: .normal)
         button.accessibilityLabel = "Delete"
-        style(button, special: true)
-        button.onDelete = { [weak self] in self?.onAction?(.backspace) }
+        style(button, special: true, hapticOnDown: false)
+        button.onDelete = { [weak self] in
+            self?.fireKeyHaptic()
+            self?.onAction?(.backspace)
+        }
         button.prepareDelete = { [weak self] in self?.prepareBackspace?() ?? { false } }
         button.prepareRepeatDelete = { [weak self] in self?.prepareBackspaceRepeat?() ?? { false } }
         deleteButton = button
@@ -416,10 +455,34 @@ final class KeyboardView: UIView, UIGestureRecognizerDelegate {
             candidateRow.heightAnchor.constraint(equalToConstant: 28)
         ])
         candidateRow.axis = .horizontal; candidateRow.distribution = .fillEqually; candidateRow.spacing = 4
+        statusLabel.text = "JBoard · on device"
+        statusLabel.textAlignment = .center
+        statusLabel.font = .systemFont(ofSize: 13)
+        statusLabel.textColor = .secondaryLabel
+        candidateRow.addArrangedSubview(statusLabel)
+        for slot in 0..<3 {
+            let button = UIButton(type: .custom)
+            button.titleLabel?.font = .systemFont(ofSize: 17)
+            button.titleLabel?.adjustsFontSizeToFitWidth = true
+            button.setTitleColor(.label, for: .normal)
+            button.setTitleColor(.secondaryLabel, for: .highlighted)
+            button.accessibilityHint = "Touch and hold for suggestion options"
+            button.showsMenuAsPrimaryAction = false
+            button.isHidden = true
+            button.addAction(UIAction { [weak self, weak button] _ in
+                guard let word = button?.title(for: .normal), !word.isEmpty else { return }
+                self?.fireSelectionHaptic()
+                self?.onCandidate?(word)
+            }, for: .touchUpInside)
+            button.tag = slot
+            candidateButtons.append(button)
+            candidateRow.addArrangedSubview(button)
+        }
         rows.axis = .vertical; rows.distribution = .fillEqually; rows.spacing = 6
         globeButton.setImage(UIImage(systemName: "globe"), for: .normal)
         globeButton.accessibilityLabel = "Next keyboard; hold for keyboard list"
         style(globeButton, special: true)
+        prepareHaptics()
         buildRows()
         keyPreview.backgroundColor = .secondarySystemGroupedBackground
         keyPreview.textColor = .label
@@ -451,7 +514,7 @@ final class KeyboardView: UIView, UIGestureRecognizerDelegate {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    private func style(_ button: UIButton, special: Bool = false) {
+    private func style(_ button: UIButton, special: Bool = false, hapticOnDown: Bool = true) {
         button.backgroundColor = special ? .systemGray3 : .secondarySystemGroupedBackground
         button.tintColor = .label
         button.setTitleColor(.label, for: .normal)
@@ -460,11 +523,17 @@ final class KeyboardView: UIView, UIGestureRecognizerDelegate {
         button.layer.shadowColor = UIColor.black.cgColor
         button.layer.shadowOpacity = 0.16; button.layer.shadowOffset = CGSize(width: 0, height: 1)
         button.layer.shadowRadius = 0
-        button.addAction(UIAction { [weak button] _ in button?.alpha = 0.55 }, for: .touchDown)
-        button.addAction(UIAction { [weak self, weak button] _ in button?.alpha = 1; self?.setNeedsLayout() }, for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        button.addAction(UIAction { [weak self, weak button] _ in
+            button?.alpha = 0.55
+            if hapticOnDown { self?.fireKeyHaptic() }
+        }, for: .touchDown)
+        button.addAction(UIAction { [weak self, weak button] _ in
+            button?.alpha = 1
+            if self?.needsTouchBoundsRefresh == true { self?.setNeedsLayout() }
+        }, for: [.touchUpInside, .touchUpOutside, .touchCancel])
     }
     private func key(_ title: String, action: KeyAction, special: Bool = false, label: String? = nil) -> UIButton {
-        let button = KeyButton(type: .system)
+        let button = KeyButton(type: .custom)
         if case .backspace = action { button.expandsTouchArea = false }
         button.setTitle(title, for: .normal); button.accessibilityLabel = label ?? title
         style(button, special: special)
@@ -524,7 +593,7 @@ final class KeyboardView: UIView, UIGestureRecognizerDelegate {
         dismissKeyPreview()
         cancelPendingBackspace()
         rows.arrangedSubviews.forEach { rows.removeArrangedSubview($0); $0.removeFromSuperview() }
-        letterKeys = []; shiftButton = nil
+        letterKeys = []; shiftButton = nil; lastRenderedShift = nil; needsTouchBoundsRefresh = true
         let top = symbols ? Array("1234567890").map(String.init) : Array("qwertyuiop").map(String.init)
         let middle = symbols ? ["-", "/", ":", ";", "(", ")", "$", "&", "@"] : Array("asdfghjkl").map(String.init)
         let bottom = symbols ? [".", ",", "?", "!", "'", "\"", "_"] : Array("zxcvbnm").map(String.init)
@@ -561,6 +630,7 @@ final class KeyboardView: UIView, UIGestureRecognizerDelegate {
         let tracking = rows.arrangedSubviews.compactMap { $0 as? UIStackView }
             .flatMap { $0.arrangedSubviews }.compactMap { $0 as? UIButton }.contains { $0.isTracking }
         guard !tracking else { return }
+        needsTouchBoundsRefresh = false
         let rowViews = rows.arrangedSubviews
         for (rowIndex, rowView) in rowViews.enumerated() {
             guard let row = rowView as? UIStackView else { continue }
@@ -627,41 +697,52 @@ final class KeyboardView: UIView, UIGestureRecognizerDelegate {
     func render(shift: ShiftState, candidates: [String], needsGlobe: Bool, saveableWord: String? = nil) {
         // Keep space reserved when iOS supplies its own switch key.
         globeButton.isEnabled = needsGlobe; globeButton.alpha = needsGlobe ? 1 : 0
-        for (button, text) in letterKeys {
-            let title = shift == .off ? text : text.uppercased()
-            button.setTitle(title, for: .normal); button.accessibilityLabel = title
-        }
-        shiftButton?.setTitle(shift == .locked ? "⇪" : "⇧", for: .normal)
-        shiftButton?.backgroundColor = shift == .off ? .systemGray3 : .systemBlue
-        shiftButton?.accessibilityValue = shift == .locked ? "Caps lock" : shift == .once ? "On" : "Off"
-        if cursorPadActive { showSwipeStatus("Cursor control · release to type"); return }
-        candidateRow.arrangedSubviews.forEach { candidateRow.removeArrangedSubview($0); $0.removeFromSuperview() }
-        if candidates.isEmpty {
-            let label = UILabel(); label.text = "JBoard · on device"; label.textAlignment = .center
-            label.font = .systemFont(ofSize: 13); label.textColor = .secondaryLabel
-            candidateRow.addArrangedSubview(label)
-        } else {
-            for (index, candidate) in candidates.enumerated() {
-                let button = UIButton(type: .system)
-                button.setTitle(candidate, for: .normal)
-                button.titleLabel?.font = .systemFont(ofSize: 17)
-                button.titleLabel?.adjustsFontSizeToFitWidth = true
-                button.accessibilityLabel = "Use candidate \(candidate)"
-                button.accessibilityHint = "Touch and hold for suggestion options"
-                var actions: [UIAction] = []
-                if index == 0, let word = saveableWord, !word.isEmpty {
-                    actions.append(UIAction(title: "Save “\(word)” to dictionary", image: UIImage(systemName: "plus.circle")) { [weak self] _ in
-                        self?.onSaveCandidate?(word)
-                    })
+        if lastRenderedShift != shift {
+            lastRenderedShift = shift
+            UIView.performWithoutAnimation {
+                for (button, text) in letterKeys {
+                    let title = shift == .off ? text : text.uppercased()
+                    button.setTitle(title, for: .normal); button.accessibilityLabel = title
                 }
-                actions.append(UIAction(title: "Don’t suggest “\(candidate)”", image: UIImage(systemName: "eye.slash"), attributes: .destructive) { [weak self] _ in
-                    self?.onRemoveCandidate?(candidate)
-                })
-                button.menu = UIMenu(children: actions)
-                // A tap still inserts; UIKit presents this menu only on a hold.
-                button.showsMenuAsPrimaryAction = false
-                button.addAction(UIAction { [weak self] _ in self?.onCandidate?(candidate) }, for: .touchUpInside)
-                candidateRow.addArrangedSubview(button)
+                shiftButton?.setTitle(shift == .locked ? "⇪" : "⇧", for: .normal)
+                shiftButton?.backgroundColor = shift == .off ? .systemGray3 : .systemBlue
+                shiftButton?.accessibilityValue = shift == .locked ? "Caps lock" : shift == .once ? "On" : "Off"
+            }
+        }
+        if cursorPadActive { showSwipeStatus("Cursor control · release to type"); return }
+        if !showingStatus && lastRenderedCandidates == candidates && lastRenderedSaveable == saveableWord { return }
+        showingStatus = false
+        lastRenderedCandidates = candidates
+        lastRenderedSaveable = saveableWord
+        UIView.performWithoutAnimation {
+            if candidates.isEmpty {
+                for button in candidateButtons { button.isHidden = true }
+                statusLabel.text = "JBoard · on device"
+                statusLabel.isHidden = false
+            } else {
+                statusLabel.isHidden = true
+                for (index, button) in candidateButtons.enumerated() {
+                    if index < candidates.count {
+                        let candidate = candidates[index]
+                        button.setTitle(candidate, for: .normal)
+                        button.accessibilityLabel = "Use candidate \(candidate)"
+                        var actions: [UIAction] = []
+                        if index == 0, let word = saveableWord, !word.isEmpty {
+                            actions.append(UIAction(title: "Save “\(word)” to dictionary", image: UIImage(systemName: "plus.circle")) { [weak self] _ in
+                                self?.onSaveCandidate?(word)
+                            })
+                        }
+                        actions.append(UIAction(title: "Don’t suggest “\(candidate)”", image: UIImage(systemName: "eye.slash"), attributes: .destructive) { [weak self] _ in
+                            self?.onRemoveCandidate?(candidate)
+                        })
+                        button.menu = UIMenu(children: actions)
+                        button.isHidden = false
+                    } else {
+                        button.setTitle(nil, for: .normal)
+                        button.menu = nil
+                        button.isHidden = true
+                    }
+                }
             }
         }
     }
