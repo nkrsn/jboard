@@ -92,10 +92,12 @@ public final class FrequencyLexicon: LexiconService {
             let frequency = max(frequencies[contraction.lowercased()] ?? 0, 5_000_000_000)
             results.append(LexiconMatch(word: contraction, frequency: frequency, editCost: 0.1))
         }
-        // Do not propose spelling changes for an already known word. Only generate
-        // bounded English variants; personal Unicode words still get completions.
-        guard frequencies[query] == nil, (3...24).contains(query.count),
+        // Generate bounded one-edit neighbors for unknown words, or to fill remaining
+        // suggestion slots when a known word has fewer than two prefix completions.
+        let isKnown = frequencies[query] != nil
+        guard (!isKnown || results.count < 3), (3...24).contains(query.count),
               query.utf8.allSatisfy({ (97...122).contains($0) || $0 == 39 }) else { return cache(results, for: query) }
+        let neighborPenalty = isKnown ? 2.5 : 0.0
         let letters = Array(query)
         let alphabet = Array("abcdefghijklmnopqrstuvwxyz'")
         var corrections: [String: Double] = [:]
@@ -103,12 +105,12 @@ public final class FrequencyLexicon: LexiconService {
             let word = String(variant)
             guard word != query, !word.hasPrefix(query) else { return }
             if frequencies[word] != nil {
-                corrections[word] = min(corrections[word] ?? .infinity, cost)
+                corrections[word] = min(corrections[word] ?? .infinity, cost + neighborPenalty)
             }
             // A one-edit repair may itself be an unfinished prefix: worki → working.
             // Binary prefix lookup avoids scanning the dictionary. Keep short,
-            // ambiguous inputs and very long tokens on the existing exact path.
-            guard (4...16).contains(query.count), word.count >= 4 else { return }
+            // ambiguous inputs and known words on the direct path.
+            guard !isKnown, (4...16).contains(query.count), word.count >= 4 else { return }
             for completion in completions(for: word) where completion.count > word.count && !completion.hasPrefix(query) {
                 corrections[completion] = min(corrections[completion] ?? .infinity, cost)
             }

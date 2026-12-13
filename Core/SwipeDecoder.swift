@@ -246,9 +246,39 @@ public final class LocalSwipeDecoder {
             return a == b ? $0.word < $1.word : a < b
         }
 
-        let strong = finalists.filter { $0.geometry < 1.55 }
-        if strong.count >= 3 { return Array(strong.prefix(3).map(\.word)) }
-        let relaxed = finalists.filter { $0.geometry < 1.95 }
-        return Array(relaxed.prefix(3).map(\.word))
+        guard let best = finalists.first, best.geometry < 1.95 else { return [] }
+        if finalists.count >= 3 { return Array(finalists.prefix(3).map(\.word)) }
+
+        // Backfill remaining slots from slightly wider start/end neighbors so a clear
+        // pick still offers 3 swipe alternatives when the tight buckets had < 3 words.
+        var results = finalists.map(\.word)
+        let extraStarts = Array(
+            (0..<26).map { ($0, distance(observed.first!, centers[$0])) }
+                .filter { $0.1 <= 2.25 }.sorted { $0.1 < $1.1 }.prefix(6).map(\.0)
+        )
+        let extraEnds = Array(
+            (0..<26).map { ($0, distance(observed.last!, centers[$0])) }
+                .filter { $0.1 <= 2.25 }.sorted { $0.1 < $1.1 }.prefix(6).map(\.0)
+        )
+        let beforeCount = scored.count
+        for s in extraStarts {
+            let row = s * 26
+            for e in extraEnds {
+                for entry in buckets[row + e] { evaluate(entry) }
+            }
+        }
+        if scored.count > beforeCount {
+            let extras = scored[beforeCount...].sorted { $0.rough - $0.bonus < $1.rough - $1.bonus }.prefix(30).map { item in
+                (word: item.word, geometry: 0.35 * item.rough + 0.65 * warpedDistance(path, item.shape), bonus: item.bonus)
+            }.sorted {
+                let a = $0.geometry - $0.bonus, b = $1.geometry - $1.bonus
+                return a == b ? $0.word < $1.word : a < b
+            }
+            for item in extras where !results.contains(item.word) {
+                results.append(item.word)
+                if results.count == 3 { break }
+            }
+        }
+        return results
     }
 }

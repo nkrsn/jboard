@@ -19,9 +19,9 @@ final class DictionaryTests: XCTestCase {
     func testStrongCorrectionBeatsObscureCompletion() {
         XCTAssertEqual(service(["the": 1_000_000, "tehran": 50]).candidates(for: "teh"), ["teh", "the", "tehran"])
     }
-    func testKnownWordsAreNotTreatedAsTypos() {
+    func testKnownWordsKeepPrefixCompletionsAheadOfNeighborSuggestions() {
         let candidates = service(["form": 100, "from": 100_000, "formal": 1_000])
-        XCTAssertEqual(candidates.candidates(for: "form"), ["form", "formal"])
+        XCTAssertEqual(candidates.candidates(for: "form"), ["form", "formal", "from"])
     }
     func testCaseApostropheAndUnicodeNormalization() {
         let candidates = service(["hello": 10_000, "don't": 20_000, "café": 100])
