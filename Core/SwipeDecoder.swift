@@ -52,19 +52,36 @@ public final class LocalSwipeDecoder {
 
     public init(words: [SwipeWord]) {
         var grid = Array(repeating: [IndexedWord](), count: 26 * 26)
-        for item in words {
-            let bytes = Array(item.word.utf8)
-            guard (2...20).contains(bytes.count), bytes.allSatisfy({ $0 >= 97 && $0 <= 122 }) else { continue }
+        func addEntry(display: String, pathWord: String, frequency: Int64) {
+            let bytes = Array(pathWord.utf8)
+            guard (2...20).contains(bytes.count), bytes.allSatisfy({ $0 >= 97 && $0 <= 122 }) else { return }
             var collapsed: [UInt8] = []
             collapsed.reserveCapacity(bytes.count)
             for b in bytes {
                 let idx = b - 97
                 if collapsed.last != idx { collapsed.append(idx) }
             }
-            guard collapsed.count >= 2 else { continue }
+            guard collapsed.count >= 2 else { return }
             let bucket = Int(collapsed.first!) * 26 + Int(collapsed.last!)
-            let freqBonus = log10(Double(max(1, item.frequency))) * 0.035
-            grid[bucket].append(IndexedWord(word: item.word, letters: collapsed, freqBonus: freqBonus))
+            let freqBonus = log10(Double(max(1, frequency))) * 0.035
+            grid[bucket].append(IndexedWord(word: display, letters: collapsed, freqBonus: freqBonus))
+        }
+        var seenContractions = Set<String>()
+        for item in words {
+            if item.word.contains("'") {
+                let stripped = item.word.replacingOccurrences(of: "'", with: "")
+                if let curated = EnglishContractions.byStripped[stripped],
+                   seenContractions.insert(curated.word.lowercased()).inserted {
+                    addEntry(display: curated.word, pathWord: stripped, frequency: max(item.frequency, curated.swipeFrequency))
+                }
+            } else {
+                addEntry(display: item.word, pathWord: item.word, frequency: item.frequency)
+            }
+        }
+        if words.count >= 1_000 {
+            for (stripped, curated) in EnglishContractions.byStripped where seenContractions.insert(curated.word.lowercased()).inserted {
+                addEntry(display: curated.word, pathWord: stripped, frequency: curated.swipeFrequency)
+            }
         }
         // Keep buckets sorted by frequency so common words are scored first and
         // huge buckets stay bounded without sacrificing real vocabulary.
@@ -209,7 +226,7 @@ public final class LocalSwipeDecoder {
             let endpoint = (distance(observed.first!, cached.start) + distance(observed.last!, cached.end)) * 0.34
             let lengthPenalty = abs(log((pathLength + 0.5) / (cached.length + 0.5))) * 0.13
             var bonus = entry.freqBonus
-            if let rank = preferredRanks[entry.word] {
+            if let rank = preferredRanks[normalizedWord(entry.word)] {
                 bonus += rank < 3 ? 0.18 : 0.10
             }
             scored.append((entry.word, spatial + endpoint + lengthPenalty, shape, bonus))

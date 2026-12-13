@@ -111,6 +111,43 @@ final class UpgradesTests: XCTestCase {
         XCTAssertTrue(candidates.candidates(for: "il").contains("I'll"))
         XCTAssertTrue(candidates.candidates(for: "iv").contains("I've"))
         XCTAssertTrue(candidates.candidates(for: "IM").contains("I'M"))
+        XCTAssertTrue(candidates.candidates(for: "cant").contains("can't"))
+        XCTAssertTrue(candidates.candidates(for: "dont").contains("don't"))
+        XCTAssertTrue(candidates.candidates(for: "wont").contains("won't"))
+        XCTAssertTrue(candidates.candidates(for: "ill").contains("I'll"))
+        XCTAssertTrue(candidates.candidates(for: "its").contains("it's"))
+        XCTAssertTrue(candidates.candidates(for: "youve").contains("you've"))
+    }
+
+    func testSwipeDecodingSupportsContractions() {
+        let rows = ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
+        var keys: [SwipeKey] = []
+        var centers: [Character: (Double, Double)] = [:]
+        for (r, row) in rows.enumerated() {
+            let inset = r == 1 ? 0.5 : (r == 2 ? 1.5 : 0.0)
+            for (c, ch) in row.enumerated() {
+                let x = inset + Double(c), y = Double(r) * 1.2
+                keys.append(SwipeKey(letter: String(ch), x: x, y: y))
+                centers[ch] = (x, y)
+            }
+        }
+        func swipe(_ letters: String) -> [SwipeSample] {
+            letters.enumerated().map { idx, ch in
+                let pt = centers[ch]!
+                return SwipeSample(x: pt.0, y: pt.1, time: Double(idx) * 0.06)
+            }
+        }
+        let decoder = LocalSwipeDecoder(words: BundledLexicon().swipeWords)
+        let cant = decoder.decode(samples: swipe("cant"), keys: keys)
+        XCTAssertEqual(cant.first, "can't", "Got \(cant)")
+        let dont = decoder.decode(samples: swipe("dont"), keys: keys)
+        XCTAssertEqual(dont.first, "don't", "Got \(dont)")
+        let ill = decoder.decode(samples: swipe("ill"), keys: keys)
+        XCTAssertEqual(ill.first, "I'll", "Got \(ill)")
+
+        // Verify InputController accepts apostrophe swipe results cleanly.
+        XCTAssertTrue(engine.insertSwipe(ill))
+        XCTAssertEqual(doc.text, "I'll ")
     }
 
     func testCanSaveCurrentWordAndPersonalSeedAppliesOnce() {

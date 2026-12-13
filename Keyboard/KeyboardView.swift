@@ -345,7 +345,7 @@ final class KeyboardView: UIView, UIGestureRecognizerDelegate {
     }
     private func fireKeyHaptic() {
         guard hapticFeedbackEnabled else { return }
-        keyHaptic.impactOccurred(intensity: 0.45)
+        keyHaptic.impactOccurred(intensity: 0.65)
         keyHaptic.prepare()
     }
     private func fireSelectionHaptic() {

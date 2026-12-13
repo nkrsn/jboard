@@ -65,8 +65,11 @@ public final class InputController {
         guard settings.swipeEnabled, canInsertSwipe else { return false }
         var seen = Set<String>()
         let choices = words.filter { candidateService.allowsSuggestion($0) && seen.insert(normalizedWord($0)).inserted }
-            .filter { !$0.isEmpty && $0.count <= 48 && $0.allSatisfy({ $0.isLetter }) }.prefix(3).map { word in
-                shift == .locked ? word.uppercased() : shift == .once ? word.prefix(1).uppercased() + word.dropFirst() : word == "i" ? "I" : word
+            .filter { !$0.isEmpty && $0.count <= 48 && $0.allSatisfy({ $0.isLetter || $0 == "'" }) }.prefix(3).map { word in
+                if shift == .locked { return word.uppercased() }
+                if shift == .once { return word.prefix(1).uppercased() + word.dropFirst() }
+                if word == "i" || word.hasPrefix("i'") { return "I" + word.dropFirst() }
+                return word
             }
         guard let best = choices.first else { return false }
         resetLearningSession(); resetTouchCalibrationSession()

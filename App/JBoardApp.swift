@@ -17,9 +17,9 @@ struct ContentView: View {
                 Section("Enable JBoard") {
                     Text("1. Open Settings → General → Keyboard → Keyboards → Add New Keyboard.")
                     Text("2. Choose JBoard.")
-                    Text("3. In any supported text field, hold the globe key and choose JBoard.")
-                    Text("Full Access is not required or requested.")
-                        .foregroundStyle(.secondary)
+                    Text("3. Optional: turn on Allow Full Access under JBoard if you want haptic feedback. JBoard has no network or analytics code.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Text("4. In any supported text field, hold the globe key and choose JBoard.")
                 }
                 Section("Try it here") {
                     TextEditor(text: $sample)

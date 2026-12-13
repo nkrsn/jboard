@@ -1,6 +1,6 @@
 # JBoard
 
-An experimental iPhone keyboard built in Swift, with a SwiftUI host app and UIKit Custom Keyboard extension. Tap and swipe typing, suggestions, and personal learning run entirely on-device. **No Full Access, runtime network calls, third-party runtime dependencies, or App Groups.**
+An experimental iPhone keyboard built in Swift, with a SwiftUI host app and UIKit Custom Keyboard extension. Tap and swipe typing, suggestions, and personal learning run entirely on-device. **No runtime network calls, analytics, third-party runtime dependencies, or App Groups.** Optional Full Access (`RequestsOpenAccess = true`) is only used locally for iOS haptic feedback.
 
 This is a working prototype developed through physical-iPhone feedback, not an App Store release or a replacement for a mature keyboard engine. Contributions and reproducible bug reports are welcome.
 
@@ -57,7 +57,7 @@ Decoding runs on a background queue. A new keyboard action or changed field/curs
 
 ## Privacy
 
-`RequestsOpenAccess` is false. The keyboard contains no runtime networking or analytics code. Its local UserDefaults store preferences, explicitly saved words, learned word pairs, hidden suggestions, and aggregate calibration estimates. Raw touch paths and per-word calibration evidence are transient and are not saved. Host test-field text stays in memory. Data-clear controls are available in the keyboard settings.
+`RequestsOpenAccess` is enabled solely so iOS permits local haptic feedback (`UIImpactFeedbackGenerator` / `UISelectionFeedbackGenerator`); toggling **Allow Full Access** in iOS Settings is optional and only affects haptics. The keyboard contains no runtime networking or analytics code. Its local UserDefaults store preferences, explicitly saved words, learned word pairs, hidden suggestions, and aggregate calibration estimates. Raw touch paths and per-word calibration evidence are transient and are not saved. Host test-field text stays in memory. Data-clear controls are available in the keyboard settings.
 
 UserDefaults usage is declared in the extension's privacy manifest. Local signing overrides, Xcode user state, build outputs, certificates, and provisioning profiles are excluded from Git.
 

@@ -24,6 +24,84 @@ func normalizedWord(_ word: String) -> String {
     word.precomposedStringWithCanonicalMapping.lowercased().replacingOccurrences(of: "’", with: "'")
 }
 
+public enum EnglishContractions {
+    /// Apostrophe-free lookup for common English contractions, used by both tap
+    /// suggestions and swipe decoding. Higher-frequency weights reflect real daily
+    /// usage rather than the flat 300k placeholder in the upstream word list.
+    public static let byStripped: [String: (word: String, swipeFrequency: Int64)] = [
+        "aint": ("ain't", 80_000_000),
+        "arent": ("aren't", 200_000_000),
+        "cant": ("can't", 600_000_000),
+        "couldnt": ("couldn't", 250_000_000),
+        "couldve": ("could've", 120_000_000),
+        "didnt": ("didn't", 450_000_000),
+        "doesnt": ("doesn't", 400_000_000),
+        "dont": ("don't", 900_000_000),
+        "hadnt": ("hadn't", 120_000_000),
+        "hasnt": ("hasn't", 180_000_000),
+        "havent": ("haven't", 250_000_000),
+        "hed": ("he'd", 100_000_000),
+        "hell": ("he'll", 90_000_000),
+        "heres": ("here's", 180_000_000),
+        "hes": ("he's", 350_000_000),
+        "howd": ("how'd", 60_000_000),
+        "howll": ("how'll", 40_000_000),
+        "howre": ("how're", 40_000_000),
+        "id": ("I'd", 300_000_000),
+        "il": ("I'll", 400_000_000),
+        "ill": ("I'll", 400_000_000),
+        "im": ("I'm", 900_000_000),
+        "isnt": ("isn't", 300_000_000),
+        "itd": ("it'd", 80_000_000),
+        "itll": ("it'll", 120_000_000),
+        "its": ("it's", 550_000_000),
+        "iv": ("I've", 350_000_000),
+        "ive": ("I've", 350_000_000),
+        "lets": ("let's", 300_000_000),
+        "mightve": ("might've", 80_000_000),
+        "mustnt": ("mustn't", 40_000_000),
+        "neednt": ("needn't", 30_000_000),
+        "oclock": ("o'clock", 80_000_000),
+        "shed": ("she'd", 80_000_000),
+        "shell": ("she'll", 80_000_000),
+        "shes": ("she's", 300_000_000),
+        "shouldnt": ("shouldn't", 200_000_000),
+        "shouldve": ("should've", 120_000_000),
+        "somebodys": ("somebody's", 60_000_000),
+        "someones": ("someone's", 90_000_000),
+        "somethings": ("something's", 90_000_000),
+        "thats": ("that's", 600_000_000),
+        "theres": ("there's", 400_000_000),
+        "theyd": ("they'd", 120_000_000),
+        "theyll": ("they'll", 180_000_000),
+        "theyre": ("they're", 400_000_000),
+        "theyve": ("they've", 200_000_000),
+        "wasnt": ("wasn't", 300_000_000),
+        "wed": ("we'd", 100_000_000),
+        "well": ("we'll", 180_000_000),
+        "were": ("we're", 250_000_000),
+        "werent": ("weren't", 160_000_000),
+        "weve": ("we've", 250_000_000),
+        "whats": ("what's", 400_000_000),
+        "wheres": ("where's", 180_000_000),
+        "whod": ("who'd", 60_000_000),
+        "wholl": ("who'll", 60_000_000),
+        "whore": ("who're", 20_000_000),
+        "whos": ("who's", 220_000_000),
+        "whyd": ("why'd", 60_000_000),
+        "whyre": ("why're", 30_000_000),
+        "whys": ("why's", 80_000_000),
+        "wont": ("won't", 450_000_000),
+        "wouldnt": ("wouldn't", 300_000_000),
+        "wouldve": ("would've", 150_000_000),
+        "yall": ("y'all", 180_000_000),
+        "youd": ("you'd", 160_000_000),
+        "youll": ("you'll", 250_000_000),
+        "youre": ("you're", 550_000_000),
+        "youve": ("you've", 300_000_000)
+    ]
+}
+
 /// Sorted prefix lookup plus hash lookups for one-edit errors: no full dictionary
 /// edit-distance scan and no large precomputed deletion index in the extension.
 public final class FrequencyLexicon: LexiconService {
@@ -77,20 +155,17 @@ public final class FrequencyLexicon: LexiconService {
             return left == right ? $0 < $1 : left > right
         }.prefix(24))
     }
-    private static let shortContractions: [String: String] = [
-        "im": "I'm",
-        "id": "I'd",
-        "il": "I'll",
-        "iv": "I've"
-    ]
     public func matches(for prefix: String) -> [LexiconMatch] {
         let query = normalizedWord(prefix)
         guard !query.isEmpty, query.count <= 48 else { return [] }
         if let cached = matchCache[query] { return cached }
         var results = completions(for: query).map { LexiconMatch(word: $0, frequency: frequencies[$0] ?? 1) }
-        if let contraction = Self.shortContractions[query] {
-            let frequency = max(frequencies[contraction.lowercased()] ?? 0, 5_000_000_000)
-            results.append(LexiconMatch(word: contraction, frequency: frequency, editCost: 0.1))
+        if let entry = EnglishContractions.byStripped[query] {
+            // Only suggest contractions present in this lexicon (or standard I-contractions in full dictionaries).
+            if frequencies[entry.word.lowercased()] != nil || frequencies.count >= 1_000 {
+                let frequency = max(frequencies[entry.word.lowercased()] ?? 0, 5_000_000_000)
+                results.append(LexiconMatch(word: entry.word, frequency: frequency, editCost: 0.1))
+            }
         }
         // Generate bounded one-edit neighbors for unknown words, or to fill remaining
         // suggestion slots when a known word has fewer than two prefix completions.

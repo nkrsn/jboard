@@ -334,7 +334,8 @@ final class KeyboardViewController: UIInputViewController {
             self?.settings.doubleSpacePeriodEnabled = doubleSpaceToggle?.isOn ?? true
         }, for: .valueChanged)
         let hapticToggle = UISwitch(); hapticToggle.isOn = settings.hapticFeedbackEnabled
-        let hapticLabel = UILabel(); hapticLabel.text = "Haptic feedback"
+        let hapticLabel = UILabel(); hapticLabel.text = hasFullAccess ? "Haptic feedback" : "Haptic feedback (needs Full Access)"
+        hapticLabel.font = .systemFont(ofSize: hasFullAccess ? 17 : 14)
         let hapticRow = UIStackView(arrangedSubviews: [hapticLabel, hapticToggle]); hapticRow.spacing = 10
         hapticToggle.addAction(UIAction { [weak self, weak hapticToggle] _ in
             guard let self else { return }
