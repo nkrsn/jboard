@@ -33,7 +33,8 @@ public struct FrequencyCandidateScorer: CandidateScoring {
         func caseMatched(_ word: String) -> String {
             if prefix == prefix.uppercased(), prefix.count > 1 { return word.uppercased() }
             if prefix.first?.isUppercase == true { return word.prefix(1).uppercased() + word.dropFirst() }
-            return word == "i" ? "I" : word
+            if word == "i" || word.hasPrefix("i'") { return "I" + word.dropFirst() }
+            return word
         }
         return Array(([prefix] + ordered.map { caseMatched($0.word) }).prefix(limit))
     }
@@ -184,6 +185,35 @@ public final class LearnedWordPairs {
             entries.removeLast(entries.count - capacity)
         }
         if let data = try? JSONEncoder().encode(entries) { defaults.set(data, forKey: key) }
+    }
+    public func seed(_ pairs: [(previous: String, word: String, count: Int)]) {
+        func valid(_ text: String) -> Bool {
+            !text.isEmpty && text.count <= 48 && text.first?.isLetter == true && text.last?.isLetter == true &&
+                text.allSatisfy { $0.isLetter || $0 == "'" || $0 == "’" }
+        }
+        var changed = false
+        for pair in pairs where pair.count > 0 {
+            guard valid(pair.previous), valid(pair.word),
+                  exclusions?.contains(pair.previous) != true, exclusions?.contains(pair.word) != true else { continue }
+            let previous = normalizedWord(pair.previous), word = normalizedWord(pair.word)
+            let clamped = min(10000, pair.count)
+            sequence += 1
+            if let index = entries.firstIndex(where: { $0.previous == previous && $0.word == word }) {
+                if clamped > entries[index].count {
+                    entries[index].count = clamped
+                    changed = true
+                }
+            } else {
+                entries.append(Entry(previous: previous, word: word, count: clamped, sequence: sequence))
+                changed = true
+            }
+        }
+        if entries.count > capacity {
+            entries.sort { $0.count == $1.count ? $0.sequence > $1.sequence : $0.count > $1.count }
+            entries.removeLast(entries.count - capacity)
+            changed = true
+        }
+        if changed, let data = try? JSONEncoder().encode(entries) { defaults.set(data, forKey: key) }
     }
     public func suggestions(after context: String) -> [String] {
         guard let previous = WordPairPredictor.precedingWord(in: context) else { return [] }

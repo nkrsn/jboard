@@ -5,6 +5,7 @@ DerivedData/
 xcuserdata/
 .DS_Store
 LocalSigning.xcconfig
+LocalPersonalSeed.json
 .env
 .env.*
 *.p12

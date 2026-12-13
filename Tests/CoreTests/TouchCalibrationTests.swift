@@ -14,6 +14,7 @@ final class TouchCalibrationTests: XCTestCase {
         model = TouchCalibration(defaults: defaults)
         settings = KeyboardSettings(defaults: defaults)
         settings.touchCalibrationEnabled = true
+        settings.autoCapitalizeEnabled = false
         doc = MockDocument()
         engine = InputController(document: doc, candidates: CandidateService(lexicons:
             [FrequencyLexicon(entries: ["water": 10000])]), settings: settings, touchCalibration: model)

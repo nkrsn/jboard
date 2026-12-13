@@ -28,10 +28,12 @@ private class KeyButton: UIButton {
 
 private final class BackspaceButton: KeyButton {
     var guardEnabled = true
-    var holdDelay: TimeInterval = 0.12
+    var holdDelay: TimeInterval = 0.08
     var onDelete: (() -> Void)?
     var prepareDelete: (() -> (() -> Bool))?
+    var prepareRepeatDelete: (() -> (() -> Bool))?
     private var deletionAllowed: (() -> Bool)?
+    private var repeatAllowed: (() -> Bool)?
     private var press = BackspacePress()
     private var timer: Timer?
     private var contactValid = false
@@ -41,11 +43,16 @@ private final class BackspaceButton: KeyButton {
         guard super.beginTracking(touch, with: event) else { return false }
         contactValid = true
         deletionAllowed = prepareDelete?()
-        if guardEnabled {
-            // Measure the physical press, not when a busy main thread processes it.
-            press.begin(at: touch.timestamp, delay: holdDelay)
-            scheduleDeadline()
+        repeatAllowed = prepareRepeatDelete?()
+        let initialDelay = guardEnabled ? holdDelay : 0
+        // Measure the physical press, not when a busy main thread processes it.
+        press.begin(at: touch.timestamp, delay: initialDelay, repeatAfter: max(initialDelay + 0.30, 0.42), repeatInterval: 0.09)
+        if !guardEnabled {
+            if press.consume(at: touch.timestamp) {
+                deleteIfAllowed()
+            }
         }
+        scheduleDeadline()
         return true
     }
     private func accepts(_ point: CGPoint) -> Bool {
@@ -61,18 +68,20 @@ private final class BackspaceButton: KeyButton {
     }
     override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
         if contactValid, let touch, accepts(touch.location(in: self)) {
-            if guardEnabled { fireIfReady(at: touch.timestamp) } else { deleteIfAllowed() }
+            if guardEnabled { fireIfReady(at: touch.timestamp) }
         }
         cancelPendingPress()
         super.endTracking(touch, with: event)
     }
     private func scheduleDeadline() {
         timer?.invalidate()
-        guard contactValid, let remaining = press.remainingDelay(at: ProcessInfo.processInfo.systemUptime) else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard contactValid,
+              let remaining = press.remainingDelay(at: now) ?? press.remainingRepeatDelay(at: now) else { return }
         let timer = Timer(timeInterval: max(0.001, remaining), repeats: false) { [weak self] _ in
             guard let self, self.isTracking, self.contactValid, self.window != nil else { return }
             self.fireIfReady(at: ProcessInfo.processInfo.systemUptime)
-            // Timers can arrive just before the deadline; do not lose that press.
+            // Timers can arrive just before the deadline; do not lose that press or repeat.
             self.scheduleDeadline()
         }
         self.timer = timer
@@ -93,18 +102,26 @@ private final class BackspaceButton: KeyButton {
         return true
     }
     private func deleteIfAllowed() {
-        guard deletionAllowed?() != false else { return }
+        guard deletionAllowed?() != false else { cancelPendingPress(); return }
+        onDelete?()
+    }
+    private func repeatDeleteIfAllowed() {
+        guard repeatAllowed?() != false else { cancelPendingPress(); return }
         onDelete?()
     }
     private func fireIfReady(at time: TimeInterval) {
         if press.consume(at: time) {
             timer?.invalidate(); timer = nil
             deleteIfAllowed()
+        } else if press.consumeRepeat(at: time) {
+            timer?.invalidate(); timer = nil
+            repeatDeleteIfAllowed()
         }
     }
     func cancelPendingPress() {
         contactValid = false
         deletionAllowed = nil
+        repeatAllowed = nil
         timer?.invalidate(); timer = nil
         press.cancel()
     }
@@ -291,6 +308,7 @@ final class KeyboardView: UIView, UIGestureRecognizerDelegate {
     }
     var onLetter: ((String, LetterTouch?) -> Void)?
     var prepareBackspace: (() -> (() -> Bool))?
+    var prepareBackspaceRepeat: (() -> (() -> Bool))?
     var onGeometryChanged: (() -> Void)?
     var calibrationAdjustment: ((String, String) -> Double)?
     private var portraitCalibration: Bool {
@@ -298,6 +316,7 @@ final class KeyboardView: UIView, UIGestureRecognizerDelegate {
     }
     var onAction: ((KeyAction) -> Void)?
     var onRemoveCandidate: ((String) -> Void)?
+    var onSaveCandidate: ((String) -> Void)?
     var onCandidate: ((String) -> Void)?
     var onShiftLock: (() -> Void)?
     let globeButton = UIButton(type: .system)
@@ -353,15 +372,15 @@ final class KeyboardView: UIView, UIGestureRecognizerDelegate {
     }
     private var deleteButton: BackspaceButton?
     var backspaceGuardEnabled = true { didSet { configureBackspace() } }
-    var backspaceDelayMilliseconds = 120 { didSet { configureBackspace() } }
+    var backspaceDelayMilliseconds = 80 { didSet { configureBackspace() } }
     func cancelPendingBackspace() { deleteButton?.cancelPendingPress() }
     private func configureBackspace() {
         deleteButton?.cancelPendingPress()
         deleteButton?.guardEnabled = backspaceGuardEnabled
         deleteButton?.holdDelay = Double(backspaceDelayMilliseconds) / 1000
         deleteButton?.accessibilityHint = backspaceGuardEnabled
-            ? "Hold for \(backspaceDelayMilliseconds) milliseconds to delete one character."
-            : "Deletes one character."
+            ? "Hold for \(backspaceDelayMilliseconds) milliseconds to delete; keep holding to repeat."
+            : "Deletes one character; hold to repeat."
     }
     private func makeBackspace() -> UIButton {
         let button = BackspaceButton(type: .system)
@@ -371,6 +390,7 @@ final class KeyboardView: UIView, UIGestureRecognizerDelegate {
         style(button, special: true)
         button.onDelete = { [weak self] in self?.onAction?(.backspace) }
         button.prepareDelete = { [weak self] in self?.prepareBackspace?() ?? { false } }
+        button.prepareRepeatDelete = { [weak self] in self?.prepareBackspaceRepeat?() ?? { false } }
         deleteButton = button
         configureBackspace()
         return button
@@ -604,7 +624,7 @@ final class KeyboardView: UIView, UIGestureRecognizerDelegate {
         symbols = false; buildRows()
     }
     func toggleSymbols() { symbols.toggle(); buildRows() }
-    func render(shift: ShiftState, candidates: [String], needsGlobe: Bool) {
+    func render(shift: ShiftState, candidates: [String], needsGlobe: Bool, saveableWord: String? = nil) {
         // Keep space reserved when iOS supplies its own switch key.
         globeButton.isEnabled = needsGlobe; globeButton.alpha = needsGlobe ? 1 : 0
         for (button, text) in letterKeys {
@@ -621,16 +641,23 @@ final class KeyboardView: UIView, UIGestureRecognizerDelegate {
             label.font = .systemFont(ofSize: 13); label.textColor = .secondaryLabel
             candidateRow.addArrangedSubview(label)
         } else {
-            for candidate in candidates {
+            for (index, candidate) in candidates.enumerated() {
                 let button = UIButton(type: .system)
                 button.setTitle(candidate, for: .normal)
                 button.titleLabel?.font = .systemFont(ofSize: 17)
                 button.titleLabel?.adjustsFontSizeToFitWidth = true
                 button.accessibilityLabel = "Use candidate \(candidate)"
                 button.accessibilityHint = "Touch and hold for suggestion options"
-                button.menu = UIMenu(children: [UIAction(title: "Don’t suggest “\(candidate)”", image: UIImage(systemName: "eye.slash"), attributes: .destructive) { [weak self] _ in
+                var actions: [UIAction] = []
+                if index == 0, let word = saveableWord, !word.isEmpty {
+                    actions.append(UIAction(title: "Save “\(word)” to dictionary", image: UIImage(systemName: "plus.circle")) { [weak self] _ in
+                        self?.onSaveCandidate?(word)
+                    })
+                }
+                actions.append(UIAction(title: "Don’t suggest “\(candidate)”", image: UIImage(systemName: "eye.slash"), attributes: .destructive) { [weak self] _ in
                     self?.onRemoveCandidate?(candidate)
-                }])
+                })
+                button.menu = UIMenu(children: actions)
                 // A tap still inserts; UIKit presents this menu only on a hold.
                 button.showsMenuAsPrimaryAction = false
                 button.addAction(UIAction { [weak self] _ in self?.onCandidate?(candidate) }, for: .touchUpInside)

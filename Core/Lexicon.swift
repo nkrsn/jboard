@@ -77,11 +77,21 @@ public final class FrequencyLexicon: LexiconService {
             return left == right ? $0 < $1 : left > right
         }.prefix(24))
     }
+    private static let shortContractions: [String: String] = [
+        "im": "I'm",
+        "id": "I'd",
+        "il": "I'll",
+        "iv": "I've"
+    ]
     public func matches(for prefix: String) -> [LexiconMatch] {
         let query = normalizedWord(prefix)
         guard !query.isEmpty, query.count <= 48 else { return [] }
         if let cached = matchCache[query] { return cached }
         var results = completions(for: query).map { LexiconMatch(word: $0, frequency: frequencies[$0] ?? 1) }
+        if let contraction = Self.shortContractions[query] {
+            let frequency = max(frequencies[contraction.lowercased()] ?? 0, 5_000_000_000)
+            results.append(LexiconMatch(word: contraction, frequency: frequency, editCost: 0.1))
+        }
         // Do not propose spelling changes for an already known word. Only generate
         // bounded English variants; personal Unicode words still get completions.
         guard frequencies[query] == nil, (3...24).contains(query.count),
@@ -156,12 +166,31 @@ public final class PersonalDictionary: LexiconService {
     private let key = "personalWords"
     public init(defaults: UserDefaults = .standard) { self.defaults = defaults }
     public var words: [String] { defaults.stringArray(forKey: key) ?? [] }
+    public func contains(_ word: String) -> Bool {
+        let query = normalizedWord(word)
+        guard !query.isEmpty else { return false }
+        return words.contains { normalizedWord($0) == query }
+    }
     public func add(_ word: String) {
         guard !word.isEmpty, word.count <= 48, word.allSatisfy({ $0.isLetter || $0 == "'" || $0 == "’" }) else { return }
         var saved = words
         guard !saved.contains(where: { normalizedWord($0) == normalizedWord(word) }), saved.count < 1000 else { return }
         saved.append(word)
         defaults.set(saved, forKey: key)
+    }
+    public func addAll(_ candidates: [String]) {
+        var saved = words
+        var existing = Set(saved.map(normalizedWord))
+        var changed = false
+        for word in candidates {
+            guard saved.count < 1000 else { break }
+            guard !word.isEmpty, word.count <= 48, word.allSatisfy({ $0.isLetter || $0 == "'" || $0 == "’" }) else { continue }
+            let normalized = normalizedWord(word)
+            guard existing.insert(normalized).inserted else { continue }
+            saved.append(word)
+            changed = true
+        }
+        if changed { defaults.set(saved, forKey: key) }
     }
     public func remove(_ word: String) {
         defaults.set(words.filter { normalizedWord($0) != normalizedWord(word) }, forKey: key)
@@ -174,5 +203,41 @@ public final class PersonalDictionary: LexiconService {
     }
     public func matches(for prefix: String) -> [LexiconMatch] {
         completions(for: prefix).map { LexiconMatch(word: $0, personal: true) }
+    }
+}
+
+/// Optional local-only vocabulary seed (gitignored) applied once per version
+/// without overwriting words the user later adds, edits, or hides.
+public struct PersonalSeed: Codable, Equatable {
+    public struct Pair: Codable, Equatable {
+        public let previous: String
+        public let word: String
+        public let count: Int
+        public init(previous: String, word: String, count: Int) {
+            self.previous = previous; self.word = word; self.count = count
+        }
+    }
+    public let version: String
+    public let words: [String]
+    public let pairs: [Pair]
+    public init(version: String, words: [String], pairs: [Pair]) {
+        self.version = version; self.words = words; self.pairs = pairs
+    }
+    private static let appliedVersionKey = "personalSeedVersion.v1"
+    @discardableResult
+    public static func applyBundledIfNeeded(dictionary: PersonalDictionary, learnedPairs: LearnedWordPairs, exclusions: SuggestionExclusions, defaults: UserDefaults = .standard, bundle: Bundle = .main) -> Bool {
+        guard let url = bundle.url(forResource: "personal-seed", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let seed = try? JSONDecoder().decode(PersonalSeed.self, from: data) else { return false }
+        return apply(seed, dictionary: dictionary, learnedPairs: learnedPairs, exclusions: exclusions, defaults: defaults)
+    }
+    @discardableResult
+    public static func apply(_ seed: PersonalSeed, dictionary: PersonalDictionary, learnedPairs: LearnedWordPairs, exclusions: SuggestionExclusions, defaults: UserDefaults = .standard) -> Bool {
+        guard !seed.version.isEmpty, defaults.string(forKey: appliedVersionKey) != seed.version else { return false }
+        let allowedWords = seed.words.filter { !exclusions.contains($0) }
+        dictionary.addAll(allowedWords)
+        learnedPairs.seed(seed.pairs.map { ($0.previous, $0.word, $0.count) })
+        defaults.set(seed.version, forKey: appliedVersionKey)
+        return true
     }
 }

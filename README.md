@@ -8,9 +8,10 @@ This is a working prototype developed through physical-iPhone feedback, not an A
 
 - English QWERTY tap typing, Shift/caps lock, numbers and punctuation, space, return, and Apple's next-keyboard/globe control.
 - Gap-free letter touch targets and key popups, with a compact suggestion bar.
-- Adjustable backspace guard (80–180 ms, default 120 ms). A short hold deletes once; minor drift is tolerated after the press starts. Held-key repeat is not implemented.
-- An 82,834-word frequency dictionary, one-edit typo correction, and typo-tolerant completion: `woeki` → `working`.
-- Offline next-word suggestions, explicitly saved personal words, and optional learning from typed word pairs.
+- Adjustable backspace guard (20–180 ms, default 80 ms) with held-key repeat (~420 ms hold delay, 90 ms repeat). Minor drift is tolerated after the press starts.
+- Optional auto-capitalization (field start, after `. ! ?` + space, and after Return) and double-space period insertion.
+- An 82,834-word frequency dictionary, one-edit typo correction, 2-letter contractions (`im` → `I'm`), and typo-tolerant completion: `woeki` → `working`.
+- Offline next-word suggestions, explicitly saved personal words (with long-press save on unknown slot-1 words and a per-word manager in **⚙**), and optional learning from typed word pairs.
 - Long-press a suggestion and choose **Don’t suggest** to remove its saved entries and prevent future suggestions or relearning. **Restore hidden suggestions** clears the exclusion list.
 - Experimental swipe typing with a visible trail, ranked alternatives, automatic spacing, and whole-word undo.
 - Optional dynamic key targets based on likely next letters. Separate portrait touch calibration learns small boundary adjustments from explicit corrections; calibration is off by default.
@@ -98,13 +99,13 @@ xcodebuild -project JBoard.xcodeproj -scheme JBoard \
 
 If Terminal selects Command Line Tools, prefix commands with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`. The limited fallback `./Scripts/check-core.sh` runs 18 input/backspace/preference checks; resource-backed integration tests require `swift test`.
 
-Current baseline: **114 core tests pass**. The app and extension build, sign, and install on a physical iPhone 14 using Xcode 27. Tap typing and responsiveness have received physical-phone feedback. Synthetic swipe tests recognize hello, water, working, keyboard, tomorrow, thank, and nitrification, including slightly offset paths; this does not establish real-finger swipe accuracy. Comprehensive visual, accessibility, and device-matrix testing remains outstanding.
+Current baseline: **121 core tests pass**. The app and extension build, sign, and install on a physical iPhone 14 using Xcode 27.2 (`JBoard Release` scheme for detached Release installs). Tap typing and responsiveness have received physical-phone feedback. Synthetic swipe tests recognize hello, water, working, keyboard, tomorrow, thank, and nitrification, including slightly offset paths; this does not establish real-finger swipe accuracy. Comprehensive visual, accessibility, and device-matrix testing remains outstanding.
 
 Useful phone checks: type `woeki` and choose `working`; type `aeration basin ` and check learned next-word suggestions; hide and restore a suggestion; move the cursor before choosing a candidate; swipe a word, choose an alternative, and undo it. Check light/dark mode and VoiceOver. iOS may substitute its own keyboard in secure or phone-pad fields, and apps can disallow custom keyboards.
 
 ## Limitations
 
-English only. The dictionary and word-pair data are not a sentence-level language model. Typo repair supports one edit; multi-error input needs further work. Swipe recognition is an initial shape matcher. No automatic sentence capitalization, held-delete repeat, keyboard-type-specific layouts, or production app icon yet. Return inserts a newline; the host app decides how to interpret it. iOS can limit document context, which constrains prediction and replacement.
+English only. The dictionary and word-pair data are not a sentence-level language model. Typo repair supports one edit; multi-error input needs further work. Swipe recognition is an initial shape matcher. No keyboard-type-specific layouts or production app icon yet. Return inserts a newline; the host app decides how to interpret it. iOS can limit document context, which constrains prediction and replacement.
 
 ## License and dictionary attribution
 

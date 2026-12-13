@@ -28,16 +28,24 @@ public final class KeyboardSettings {
         get { defaults.object(forKey: "candidatesEnabled") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "candidatesEnabled") }
     }
+    public var autoCapitalizeEnabled: Bool {
+        get { defaults.object(forKey: "autoCapitalizeEnabled") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "autoCapitalizeEnabled") }
+    }
+    public var doubleSpacePeriodEnabled: Bool {
+        get { defaults.object(forKey: "doubleSpacePeriodEnabled") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "doubleSpacePeriodEnabled") }
+    }
     public var backspaceGuardEnabled: Bool {
         get { defaults.object(forKey: "backspaceGuardEnabled") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "backspaceGuardEnabled") }
     }
     public var backspaceDelayMilliseconds: Int {
         get {
-            let stored = defaults.object(forKey: "backspaceDelayMilliseconds") as? Int ?? 120
-            return min(180, max(80, stored))
+            let stored = defaults.object(forKey: "backspaceDelayMilliseconds") as? Int ?? 80
+            return min(180, max(20, stored))
         }
-        set { defaults.set(min(180, max(80, newValue)), forKey: "backspaceDelayMilliseconds") }
+        set { defaults.set(min(180, max(20, newValue)), forKey: "backspaceDelayMilliseconds") }
     }
     public var keyPreviewsEnabled: Bool {
         get { defaults.object(forKey: "keyPreviewsEnabled") as? Bool ?? true }

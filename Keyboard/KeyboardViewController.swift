@@ -22,6 +22,7 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        PersonalSeed.applyBundledIfNeeded(dictionary: dictionary, learnedPairs: learnedPairs, exclusions: exclusions)
         // Unowned is safe: this adapter is retained only by this controller's input engine.
         let document = ProxyDocument { [unowned self] in self.textDocumentProxy }
         controller = InputController(document: document,
@@ -43,6 +44,10 @@ final class KeyboardViewController: UIInputViewController {
         keyboard.prepareBackspace = { [weak self] in
             guard let self, let context = self.deletionContext else { return { false } }
             return { [weak self] in self?.deletionContext == context }
+        }
+        keyboard.prepareBackspaceRepeat = { [weak self] in
+            guard let self, let id = self.currentDocumentID else { return { false } }
+            return { [weak self] in self?.currentDocumentID == id && self?.textDocumentProxy.selectedText?.isEmpty != false }
         }
         keyboard.cursorPadEnabled = settings.cursorPadEnabled
         keyboard.canBeginCursorPad = { [weak self] in
@@ -93,6 +98,11 @@ final class KeyboardViewController: UIInputViewController {
             self.learnedPairs.remove(word)
             self.dictionary.remove(word)
             self.controller.resetLearningSession()
+            self.refresh()
+        }
+        keyboard.onSaveCandidate = { [weak self] word in
+            guard let self else { return }
+            self.dictionary.add(word)
             self.refresh()
         }
         keyboard.onShiftLock = { [weak self] in self?.swipeGeneration += 1; self?.controller.lockShift(); self?.render() }
@@ -177,7 +187,8 @@ final class KeyboardViewController: UIInputViewController {
         guard let controller else { return }
         keyboard.setNeedsLayout()
         keyboard.nextLetterWeights = controller.nextLetterWeights
-        keyboard.render(shift: controller.shift, candidates: controller.candidates, needsGlobe: needsInputModeSwitchKey)
+        let saveable = controller.canSaveCurrentWord ? controller.currentWord : nil
+        keyboard.render(shift: controller.shift, candidates: controller.candidates, needsGlobe: needsInputModeSwitchKey, saveableWord: saveable)
     }
     private func applyBackspaceSettings() {
         keyboard.backspaceGuardEnabled = settings.backspaceGuardEnabled
@@ -213,6 +224,10 @@ final class KeyboardViewController: UIInputViewController {
             self?.dictionary.add(word); self?.closeSettings()
         }
         save.isEnabled = !word.isEmpty
+        let manage = button("Manage saved words (\(dictionary.words.count))") { [weak self] in
+            self?.showSavedWords()
+        }
+        manage.isEnabled = !dictionary.words.isEmpty
         let clear = button("Clear personal dictionary") { [weak self] in self?.dictionary.removeAll(); self?.closeSettings() }
         let done = button("Done") { [weak self] in self?.closeSettings() }
         let guardToggle = UISwitch(); guardToggle.isOn = settings.backspaceGuardEnabled
@@ -220,7 +235,7 @@ final class KeyboardViewController: UIInputViewController {
         let guardRow = UIStackView(arrangedSubviews: [guardLabel, guardToggle]); guardRow.spacing = 10
         let delayLabel = UILabel()
         delayLabel.text = "Hold: \(settings.backspaceDelayMilliseconds) ms"
-        let delay = UIStepper(); delay.minimumValue = 80; delay.maximumValue = 180; delay.stepValue = 20
+        let delay = UIStepper(); delay.minimumValue = 20; delay.maximumValue = 180; delay.stepValue = 20
         delay.value = Double(settings.backspaceDelayMilliseconds)
         delay.isEnabled = settings.backspaceGuardEnabled
         delay.accessibilityLabel = "Backspace hold delay in milliseconds"
@@ -299,12 +314,25 @@ final class KeyboardViewController: UIInputViewController {
             self.settings.cursorPadEnabled = cursorToggle?.isOn ?? true
             self.keyboard.cursorPadEnabled = self.settings.cursorPadEnabled
         }, for: .valueChanged)
+        let autoCapToggle = UISwitch(); autoCapToggle.isOn = settings.autoCapitalizeEnabled
+        let autoCapLabel = UILabel(); autoCapLabel.text = "Auto-capitalize"
+        let autoCapRow = UIStackView(arrangedSubviews: [autoCapLabel, autoCapToggle]); autoCapRow.spacing = 10
+        autoCapToggle.addAction(UIAction { [weak self, weak autoCapToggle] _ in
+            self?.settings.autoCapitalizeEnabled = autoCapToggle?.isOn ?? true
+            self?.refresh()
+        }, for: .valueChanged)
+        let doubleSpaceToggle = UISwitch(); doubleSpaceToggle.isOn = settings.doubleSpacePeriodEnabled
+        let doubleSpaceLabel = UILabel(); doubleSpaceLabel.text = "Double-space period"
+        let doubleSpaceRow = UIStackView(arrangedSubviews: [doubleSpaceLabel, doubleSpaceToggle]); doubleSpaceRow.spacing = 10
+        doubleSpaceToggle.addAction(UIAction { [weak self, weak doubleSpaceToggle] _ in
+            self?.settings.doubleSpacePeriodEnabled = doubleSpaceToggle?.isOn ?? true
+        }, for: .valueChanged)
         let dictionaryStatus = UILabel()
         dictionaryStatus.text = lexicon.isFallback ? "Dictionary unavailable — using fallback words" : "English dictionary: \(lexicon.count.formatted()) words · offline"
         dictionaryStatus.font = .systemFont(ofSize: 12)
         dictionaryStatus.textColor = .secondaryLabel
         dictionaryStatus.numberOfLines = 0
-        let stack = UIStackView(arrangedSubviews: [guardRow, delayRow, swipeRow, cursorRow, previewsRow, targetsRow, calibrationRow, resetCalibration, option, learningRow, clearLearning, restoreSuggestions, dictionaryStatus, save, clear])
+        let stack = UIStackView(arrangedSubviews: [guardRow, delayRow, autoCapRow, doubleSpaceRow, swipeRow, cursorRow, previewsRow, targetsRow, calibrationRow, resetCalibration, option, learningRow, clearLearning, restoreSuggestions, dictionaryStatus, save, manage, clear])
         stack.axis = .vertical; stack.spacing = 12; stack.translatesAutoresizingMaskIntoConstraints = false
         panel.addSubview(header); panel.addSubview(scroll); scroll.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -312,6 +340,60 @@ final class KeyboardViewController: UIInputViewController {
             header.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 16),
             header.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -16),
             scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 10),
+            scroll.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 16),
+            scroll.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -16),
+            scroll.bottomAnchor.constraint(equalTo: panel.safeAreaLayoutGuide.bottomAnchor, constant: -8),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor)
+        ])
+    }
+    private func showSavedWords() {
+        settingsPanel?.removeFromSuperview(); settingsPanel = nil
+        let panel = UIView(); panel.backgroundColor = .systemGroupedBackground
+        panel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(panel); settingsPanel = panel
+        NSLayoutConstraint.activate([
+            panel.leadingAnchor.constraint(equalTo: view.leadingAnchor), panel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            panel.topAnchor.constraint(equalTo: view.topAnchor), panel.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+        let back = UIButton(type: .system); back.setTitle("← Settings", for: .normal)
+        back.addAction(UIAction { [weak self] _ in
+            self?.settingsPanel?.removeFromSuperview(); self?.settingsPanel = nil; self?.showSettings()
+        }, for: .touchUpInside)
+        let words = dictionary.words.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        let title = UILabel(); title.text = "Saved (\(words.count))"; title.font = .boldSystemFont(ofSize: 16); title.textAlignment = .center
+        let done = UIButton(type: .system); done.setTitle("Done", for: .normal)
+        done.addAction(UIAction { [weak self] _ in self?.closeSettings() }, for: .touchUpInside)
+        let header = UIStackView(arrangedSubviews: [back, title, done]); header.spacing = 8
+        header.translatesAutoresizingMaskIntoConstraints = false
+        let scroll = UIScrollView(); scroll.translatesAutoresizingMaskIntoConstraints = false
+        let stack = UIStackView(); stack.axis = .vertical; stack.spacing = 8; stack.translatesAutoresizingMaskIntoConstraints = false
+        if words.isEmpty {
+            let empty = UILabel(); empty.text = "No saved words."; empty.textColor = .secondaryLabel
+            stack.addArrangedSubview(empty)
+        } else {
+            for word in words {
+                let label = UILabel(); label.text = word; label.font = .systemFont(ofSize: 15)
+                let remove = UIButton(type: .system); remove.setTitle("Remove", for: .normal)
+                remove.tintColor = .systemRed
+                remove.setContentHuggingPriority(.required, for: .horizontal)
+                remove.addAction(UIAction { [weak self] _ in
+                    self?.dictionary.remove(word)
+                    self?.showSavedWords()
+                }, for: .touchUpInside)
+                let row = UIStackView(arrangedSubviews: [label, remove]); row.spacing = 8
+                stack.addArrangedSubview(row)
+            }
+        }
+        panel.addSubview(header); panel.addSubview(scroll); scroll.addSubview(stack)
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: panel.topAnchor, constant: 8),
+            header.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 16),
+            header.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -16),
+            scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8),
             scroll.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 16),
             scroll.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -16),
             scroll.bottomAnchor.constraint(equalTo: panel.safeAreaLayoutGuide.bottomAnchor, constant: -8),

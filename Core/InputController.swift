@@ -46,7 +46,10 @@ public final class InputController {
     }
     private var swipeReplacement: SwipeReplacement?
     private var tappedEndContext: (before: String?, after: String?)?
-    public func clearSwipeReplacement() { swipeReplacement = nil; tappedEndContext = nil }
+    private var lastTypedSpaceContext: (before: String?, after: String?)?
+    private var shiftIsAuto = false
+    private var autoShiftSuppressedContext: (before: String?, after: String?)?
+    public func clearSwipeReplacement() { swipeReplacement = nil; tappedEndContext = nil; lastTypedSpaceContext = nil }
     public var needsSwipeSeparator: Bool {
         guard let context = tappedEndContext, document.beforeInput == context.before,
               document.afterInput == context.after, document.selection?.isEmpty != false else { return false }
@@ -71,7 +74,8 @@ public final class InputController {
         let inserted = separator + best + ((document.afterInput ?? "").isEmpty ? " " : "")
         tappedEndContext = nil
         document.insertText(inserted)
-        if shift == .once { shift = .off }
+        if shift == .once { shift = .off; shiftIsAuto = false }
+        lastTypedSpaceContext = nil
         swipeReplacement = SwipeReplacement(inserted: inserted, leadingSeparator: separator, before: document.beforeInput,
             after: document.afterInput, choices: choices)
         refresh(); return true
@@ -102,8 +106,35 @@ public final class InputController {
         self.learnedPairs = learnedPairs
         self.touchCalibration = touchCalibration
     }
-    public func toggleShift() { shift = shift == .off ? .once : .off; refresh() }
-    public func lockShift() { shift = shift == .locked ? .off : .locked; refresh() }
+    public func toggleShift() {
+        if shift == .off {
+            shift = .once
+            shiftIsAuto = false
+            autoShiftSuppressedContext = nil
+        } else {
+            if shift == .once && shouldAutoCapitalize(before: document.beforeInput) {
+                autoShiftSuppressedContext = (document.beforeInput, document.afterInput)
+            }
+            shift = .off
+            shiftIsAuto = false
+        }
+        refresh()
+    }
+    public func lockShift() {
+        shift = shift == .locked ? .off : .locked
+        shiftIsAuto = false
+        autoShiftSuppressedContext = nil
+        refresh()
+    }
+    private func shouldAutoCapitalize(before: String?) -> Bool {
+        guard settings.autoCapitalizeEnabled, document.selection?.isEmpty != false, let before else { return false }
+        if before.isEmpty { return true }
+        if before.last == "\n" || before.last == "\r" { return true }
+        guard before.last?.isWhitespace == true else { return false }
+        let trimmed = before.reversed().drop { $0 == " " || $0 == "\t" }
+        guard let lastVisible = trimmed.first else { return false }
+        return ".!?".contains(lastVisible)
+    }
     private func shiftAdjusted(_ words: [String]) -> [String] {
         words.map { word in
             switch shift {
@@ -126,10 +157,31 @@ public final class InputController {
     public func type(_ text: String, touch: LetterTouch? = nil) {
         if let state = validSwipeReplacement(), state.inserted.hasSuffix(" ") {
             swipeReplacement = nil
-            if text == " " { refresh(); return }
+            if text == " " {
+                lastTypedSpaceContext = (document.beforeInput, document.afterInput)
+                refresh(); return
+            }
             if [".", ",", "?", "!", ";", ":", "\n"].contains(text) { document.deleteBackward() }
         }
         swipeReplacement = nil
+        if text == " ", settings.doubleSpacePeriodEnabled,
+           let spaceContext = lastTypedSpaceContext,
+           document.beforeInput == spaceContext.before, document.afterInput == spaceContext.after,
+           document.selection?.isEmpty != false, document.beforeInput?.hasSuffix(" ") == true {
+            lastTypedSpaceContext = nil
+            resetTouchCalibrationSession()
+            validateLearningContext()
+            document.deleteBackward()
+            learn(". ")
+            document.insertText(". ")
+            tappedEndContext = nil
+            rememberContext()
+            touchBefore = document.beforeInput; touchAfter = document.afterInput
+            refresh()
+            return
+        }
+        let previousCharBeforeSpace = text == " " ? document.beforeInput?.last : nil
+        lastTypedSpaceContext = nil
         validateTouchSession()
         if settings.touchCalibrationEnabled, document.beforeInput != nil,
            document.selection?.isEmpty != false, (document.afterInput ?? "").isEmpty,
@@ -142,15 +194,20 @@ public final class InputController {
         let inserted = shift == .off ? text : text.uppercased()
         learn(inserted)
         document.insertText(inserted)
+        if text == " ", let previous = previousCharBeforeSpace,
+           previous.isLetter || previous.isNumber || "'\")".contains(previous) {
+            lastTypedSpaceContext = (document.beforeInput, document.afterInput)
+        }
         tappedEndContext = text.last?.isLetter == true
             ? (document.beforeInput, document.afterInput) : nil
         rememberContext()
         touchBefore = document.beforeInput; touchAfter = document.afterInput
-        if shift == .once && text.contains(where: { $0.isLetter }) { shift = .off }
+        if shift == .once && text.contains(where: { $0.isLetter }) { shift = .off; shiftIsAuto = false }
         refresh()
     }
     public func backspace() {
         tappedEndContext = nil
+        lastTypedSpaceContext = nil
         resetTouchCalibrationSession(); resetLearningSession()
         if let state = validSwipeReplacement() {
             for _ in state.inserted { document.deleteBackward() }
@@ -201,6 +258,14 @@ public final class InputController {
            document.beforeInput != context.before || document.afterInput != context.after || document.selection?.isEmpty == false {
             tappedEndContext = nil
         }
+        if let spaceContext = lastTypedSpaceContext,
+           document.beforeInput != spaceContext.before || document.afterInput != spaceContext.after || document.selection?.isEmpty == false {
+            lastTypedSpaceContext = nil
+        }
+        if let suppressed = autoShiftSuppressedContext,
+           document.beforeInput != suppressed.before || document.afterInput != suppressed.after {
+            autoShiftSuppressedContext = nil
+        }
         validateTouchSession()
         validateLearningContext()
         if let state = validSwipeReplacement() {
@@ -212,6 +277,13 @@ public final class InputController {
         snapshotBefore = document.beforeInput
         snapshotAfter = document.afterInput
         snapshotWord = Self.wordSuffix(snapshotBefore ?? "")
+        if shift != .locked {
+            if shouldAutoCapitalize(before: snapshotBefore) && autoShiftSuppressedContext == nil {
+                if shift == .off { shift = .once; shiftIsAuto = true }
+            } else if shift == .once && shiftIsAuto {
+                shift = .off; shiftIsAuto = false
+            }
+        }
         // Do not offer replacements on selections, unavailable context, or inside words.
         // A nil trailing context can simply mean the cursor is at the end.
         let insideWord = snapshotAfter?.first.map(Self.isWordCharacter) ?? false
@@ -236,7 +308,7 @@ public final class InputController {
             state.before = document.beforeInput; state.after = document.afterInput
             // Keep the accepted capitalization on the remaining swipe alternatives.
             state.choices = shiftAdjusted(state.choices)
-            if shift == .once { shift = .off }
+            if shift == .once { shift = .off; shiftIsAuto = false }
             swipeReplacement = state; refresh(); return true
         }
         if swipeReplacement != nil { swipeReplacement = nil; refresh(); return false }
@@ -263,9 +335,15 @@ public final class InputController {
         learn(candidate + suffix)
         document.insertText(candidate + suffix)
         rememberContext()
-        if shift == .once { shift = .off }
+        lastTypedSpaceContext = nil
+        if shift == .once { shift = .off; shiftIsAuto = false }
         refresh()
         return true
+    }
+    public var canSaveCurrentWord: Bool {
+        let word = currentWord
+        guard !word.isEmpty else { return false }
+        return !candidateService.isKnownWord(word)
     }
     public var currentWord: String {
         guard document.selection?.isEmpty != false,
@@ -279,16 +357,31 @@ public final class InputController {
 }
 
 /// Monotonic-time gate shared by the UIKit backspace button and deterministic tests.
-/// Each press can fire once; cancellation permanently disarms that press.
+/// Each press can fire an initial delete once and optionally repeat while held;
+/// cancellation permanently disarms that press.
 public struct BackspacePress {
     private var deadline: TimeInterval?
+    private var repeatDeadline: TimeInterval?
+    private var repeatInterval: TimeInterval?
     public init() {}
-    public mutating func begin(at time: TimeInterval, delay: TimeInterval) {
-        deadline = time + max(0, delay)
+    public mutating func begin(at time: TimeInterval, delay: TimeInterval, repeatAfter: TimeInterval? = nil, repeatInterval: TimeInterval? = nil) {
+        let clampedDelay = max(0, delay)
+        deadline = time + clampedDelay
+        if let repeatAfter, let repeatInterval, repeatInterval > 0 {
+            repeatDeadline = time + max(clampedDelay + 0.2, repeatAfter)
+            self.repeatInterval = repeatInterval
+        } else {
+            repeatDeadline = nil
+            self.repeatInterval = nil
+        }
     }
-    public mutating func cancel() { deadline = nil }
+    public mutating func cancel() { deadline = nil; repeatDeadline = nil; repeatInterval = nil }
     public func remainingDelay(at time: TimeInterval) -> TimeInterval? {
         deadline.map { max(0, $0 - time) }
+    }
+    public func remainingRepeatDelay(at time: TimeInterval) -> TimeInterval? {
+        guard deadline == nil, let repeatDeadline else { return nil }
+        return max(0, repeatDeadline - time)
     }
     public static func allowsDrift(horizontalOverflow: Double, verticalOverflow: Double) -> Bool {
         horizontalOverflow.isFinite && verticalOverflow.isFinite &&
@@ -297,6 +390,11 @@ public struct BackspacePress {
     public mutating func consume(at time: TimeInterval) -> Bool {
         guard let deadline, time >= deadline else { return false }
         self.deadline = nil
+        return true
+    }
+    public mutating func consumeRepeat(at time: TimeInterval) -> Bool {
+        guard deadline == nil, let repeatDeadline, let repeatInterval, time >= repeatDeadline else { return false }
+        self.repeatDeadline = time + repeatInterval
         return true
     }
 }

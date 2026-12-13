@@ -171,14 +171,14 @@ final class InputControllerTests: XCTestCase {
     }
     func testBackspaceSettingsDefaultsPersistenceAndBounds() {
         XCTAssertTrue(settings.backspaceGuardEnabled)
-        XCTAssertEqual(settings.backspaceDelayMilliseconds, 120)
+        XCTAssertEqual(settings.backspaceDelayMilliseconds, 80)
         settings.backspaceGuardEnabled = false
         settings.backspaceDelayMilliseconds = 160
         let restored = KeyboardSettings(defaults: defaults)
         XCTAssertFalse(restored.backspaceGuardEnabled)
         XCTAssertEqual(restored.backspaceDelayMilliseconds, 160)
         settings.backspaceDelayMilliseconds = 1
-        XCTAssertEqual(settings.backspaceDelayMilliseconds, 80)
+        XCTAssertEqual(settings.backspaceDelayMilliseconds, 20)
         settings.backspaceDelayMilliseconds = 1000
         XCTAssertEqual(settings.backspaceDelayMilliseconds, 180)
     }
